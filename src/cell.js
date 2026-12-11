@@ -1,4 +1,5 @@
-const { info, debug } = require('./debug');
+const debugModule = require('./debug');
+const { info, debug } = debugModule;
 const utils = require('./utils');
 
 class Cell {
@@ -65,7 +66,6 @@ class Cell {
     this.head = style.head || tableStyle.head;
     this.border = style.border || tableStyle.border;
 
-    this.fixedWidth = tableOptions.colWidths[this.x];
     this.lines = this.computeLines(tableOptions);
 
     this.desiredWidth = utils.strlen(this.content) + this.paddingLeft + this.paddingRight;
@@ -75,20 +75,26 @@ class Cell {
   computeLines(tableOptions) {
     const tableWordWrap = tableOptions.wordWrap || tableOptions.textWrap;
     const { wordWrap = tableWordWrap } = this.options;
-    if (this.fixedWidth && wordWrap) {
-      this.fixedWidth -= this.paddingLeft + this.paddingRight;
+    const fixedColumnWidth = tableOptions.colWidths[this.x];
+    if (fixedColumnWidth && wordWrap) {
+      let availableWidth = tableOptions.colWidths[this.x] - (this.paddingLeft + this.paddingRight);
       if (this.colSpan) {
         let i = 1;
         while (i < this.colSpan) {
-          this.fixedWidth += tableOptions.colWidths[this.x + i];
+          availableWidth += tableOptions.colWidths[this.x + i] + 1;
           i++;
         }
       }
       const { wrapOnWordBoundary: tableWrapOnWordBoundary = true } = tableOptions;
       const { wrapOnWordBoundary = tableWrapOnWordBoundary } = this.options;
-      return this.wrapLines(utils.wordWrap(this.fixedWidth, this.content, wrapOnWordBoundary));
+      return this.wrapLines(utils.wordWrap(availableWidth, this.content, wrapOnWordBoundary));
     }
     return this.wrapLines(this.content.split('\n'));
+  }
+
+  relayout(tableOptions) {
+    this.lines = this.computeLines(tableOptions);
+    this.desiredHeight = this.lines.length;
   }
 
   wrapLines(computedLines) {
@@ -118,6 +124,7 @@ class Cell {
 
     this.hAlign = this.options.hAlign || tableOptions.colAligns[x];
     this.vAlign = this.options.vAlign || tableOptions.rowAligns[y];
+    this.decimalTab = tableOptions.decimalOffsets ? tableOptions.decimalOffsets[x] : undefined;
 
     this.drawRight = x + this.colSpan == tableOptions.colWidths.length;
   }
@@ -133,9 +140,9 @@ class Cell {
   draw(lineNum, spanningCell) {
     if (lineNum == 'top') return this.drawTop(this.drawRight);
     if (lineNum == 'bottom') return this.drawBottom(this.drawRight);
-    let content = utils.truncate(this.content, 10, this.truncate);
-    if (!lineNum) {
-      info(`${this.y}-${this.x}: ${this.rowSpan - lineNum}x${this.colSpan} Cell ${content}`);
+    if (!lineNum && debugModule.level() >= debugModule.INFO) {
+      const debugContent = utils.truncate(this.content, 10, this.truncate);
+      info(`${this.y}-${this.x}: ${this.rowSpan - lineNum}x${this.colSpan} Cell ${debugContent}`);
     } else {
       // debug(`${lineNum}-${this.x}: 1x${this.colSpan} RowSpanCell ${content}`);
     }
@@ -265,8 +272,13 @@ class Cell {
     let line = this.lines[lineNum];
     let len = this.width - (this.paddingLeft + this.paddingRight);
     if (forceTruncationSymbol) line += this.truncate || '…';
-    let content = utils.truncate(line, len, this.truncate);
-    content = utils.pad(content, len, ' ', this.hAlign);
+    let content;
+    if (!forceTruncationSymbol && utils.displayWidth(line) <= len) {
+      content = line;
+    } else {
+      content = utils.truncate(line, len, this.truncate);
+    }
+    content = utils.pad(content, len, ' ', this.hAlign, this.decimalTab);
     content = leftPadding + content + rightPadding;
     return this.stylizeLine(left, content, right);
   }

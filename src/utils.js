@@ -9,16 +9,61 @@ function strlen(str) {
   let stripped = ('' + str).replace(code, '');
   let split = stripped.split('\n');
   return split.reduce(function (memo, s) {
-    return stringWidth(s) > memo ? stringWidth(s) : memo;
+    let width = stringWidth(s);
+    return width > memo ? width : memo;
   }, 0);
 }
 
 function repeat(str, times) {
+  if (times <= 0) return '';
+  if (typeof str === 'string' && str.length === 1) return str.repeat(times);
   return Array(times + 1).join(str);
 }
 
-function pad(str, len, pad, dir) {
-  let length = strlen(str);
+function stripAnsi(str) {
+  return ('' + str).replace(codeRegex(), '');
+}
+
+function displayWidth(str) {
+  return stringWidth(stripAnsi(str));
+}
+
+const codePointWidthCache = Object.create(null);
+
+function codePointWidth(code) {
+  let width = codePointWidthCache[code];
+  if (width === undefined) {
+    width = stringWidth(String.fromCodePoint(code));
+    codePointWidthCache[code] = width;
+  }
+  return width;
+}
+
+function decimalPad(str, len, padChar, decimalTab) {
+  const plain = stripAnsi(str);
+  const dotIndex = plain.indexOf('.');
+  if (dotIndex < 0 || !Number.isFinite(decimalTab)) {
+    return pad(str, len, padChar, 'right');
+  }
+
+  const beforeDot = displayWidth(plain.slice(0, dotIndex));
+  const afterDot = displayWidth(plain.slice(dotIndex + 1));
+  let leftPadding = Math.max(0, decimalTab - beforeDot);
+  let rightPadding = len - decimalTab - 1 - afterDot;
+
+  if (rightPadding < 0) {
+    leftPadding = Math.max(0, leftPadding + rightPadding);
+    rightPadding = 0;
+  }
+
+  return repeat(padChar, leftPadding) + str + repeat(padChar, rightPadding);
+}
+
+function pad(str, len, pad, dir, decimalTab) {
+  if (dir === 'decimal') {
+    return decimalPad(str, len, pad, decimalTab);
+  }
+  let length = displayWidth(str);
   if (len + 1 >= length) {
     let padlen = len - length;
     switch (dir) {
@@ -249,6 +294,58 @@ function mergeOptions(options, defaults) {
 }
 
 // Wrap on word boundary
+function wrapFixedWidth(maxLength, input) {
+  if (!Number.isFinite(maxLength) || maxLength <= 0) {
+    return input === '' ? [''] : [input];
+  }
+
+  const lines = [];
+  let line = '';
+  let lineWidth = 0;
+  const ansi = codeRegex(true);
+
+  for (let index = 0; index < input.length; ) {
+    ansi.lastIndex = index;
+    const ansiMatch = ansi.exec(input);
+    if (ansiMatch && ansiMatch.index === index) {
+      line += ansiMatch[0];
+      index = ansi.lastIndex;
+      continue;
+    }
+
+    const code = input.codePointAt(index);
+    const char = String.fromCodePoint(code);
+    const charWidth = codePointWidth(code);
+
+    if (lineWidth > 0 && lineWidth + charWidth > maxLength) {
+      lines.push(line);
+      line = '';
+      lineWidth = 0;
+    }
+
+    line += char;
+    lineWidth += charWidth;
+    index += code > 0xffff ? 2 : 1;
+  }
+
+  if (line.length > 0 || lines.length === 0) {
+    lines.push(line);
+  }
+  return lines;
+}
+
+function hardWrapOverflowLines(lines, maxLength) {
+  const result = [];
+  lines.forEach(function (line) {
+    if (displayWidth(line) <= maxLength) {
+      result.push(line);
+    } else {
+      result.push.apply(result, wrapFixedWidth(maxLength, line));
+    }
+  });
+  return result;
+}
+
 function wordWrap(maxLength, input) {
   let lines = [];
   let split = input.split(/(\s+)/g);
@@ -257,16 +354,16 @@ function wordWrap(maxLength, input) {
   let whitespace;
   for (let i = 0; i < split.length; i += 2) {
     let word = split[i];
-    let newLength = lineLength + strlen(word);
+    let newLength = lineLength + displayWidth(word);
     if (lineLength > 0 && whitespace) {
-      newLength += whitespace.length;
+      newLength += displayWidth(whitespace);
     }
     if (newLength > maxLength) {
       if (lineLength !== 0) {
         lines.push(line.join(''));
       }
       line = [word];
-      lineLength = strlen(word);
+      lineLength = displayWidth(word);
     } else {
       line.push(whitespace || '', word);
       lineLength = newLength;
@@ -281,22 +378,7 @@ function wordWrap(maxLength, input) {
 
 // Wrap text (ignoring word boundaries)
 function textWrap(maxLength, input) {
-  let lines = [];
-  let line = '';
-  function pushLine(str, ws) {
-    if (line.length && ws) line += ws;
-    line += str;
-    while (line.length > maxLength) {
-      lines.push(line.slice(0, maxLength));
-      line = line.slice(maxLength);
-    }
-  }
-  let split = input.split(/(\s+)/g);
-  for (let i = 0; i < split.length; i += 2) {
-    pushLine(split[i], i && split[i - 1]);
-  }
-  if (line.length) lines.push(line);
-  return lines;
+  return wrapFixedWidth(maxLength, input);
 }
 
 function multiLineWordWrap(maxLength, input, wrapOnWordBoundary = true) {
@@ -347,11 +429,15 @@ function parseHexValue(text) {
 
 module.exports = {
   strlen: strlen,
+  stripAnsi: stripAnsi,
+  displayWidth: displayWidth,
   repeat: repeat,
   pad: pad,
   truncate: truncate,
   mergeOptions: mergeOptions,
   wordWrap: multiLineWordWrap,
+  wrapFixedWidth: wrapFixedWidth,
+  hardWrapOverflowLines: hardWrapOverflowLines,
   colorizeLines: colorizeLines,
   hyperlink,
   parseHexValue,

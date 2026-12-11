@@ -253,6 +253,51 @@
 ```
 
 
+##### fit the complete table to a terminal width
+
+`colWidths` values describe the number of dash positions inside each column.
+For a table with `n` columns and the default borders, the rendered outer width is
+`sum(colWidths) + n + 1` (one border on each side of every column junction).
+Set `maxWidth` to cap the complete rendered line by display width; the layout
+redistributes column widths and rewraps content instead of allowing lines to
+overflow.
+
+```javascript
+let table = new Table({
+  head: ['日期', '订单号', '商品说明', '金额', '占比'],
+  maxWidth: 80,
+  wordWrap: true,
+  // CJK text and other unspaced text should break by display width.
+  wrapOnWordBoundary: false,
+  style: { head: [], border: [] },
+  colAligns: ['left', 'left', 'left', 'decimal', 'right'],
+});
+```
+
+When every character must be preserved, use `wordWrap: true` together with
+`wrapOnWordBoundary: false`. Wrapping uses terminal display width, so a CJK
+character counts as two columns and each wrapped line stays inside its column.
+
+##### align decimal points in a numeric column
+
+Use `'decimal'` for a column alignment. The layout measures the part before
+each decimal point and gives every numeric line the same decimal tab position.
+
+```javascript
+let table = new Table({
+  head: ['金额'],
+  colWidths: [12],
+  colAligns: ['decimal'],
+  style: { head: [], border: [] },
+});
+
+table.push(['128.50'], ['9.9'], ['12345.678']);
+
+// │   128.50   │
+// │     9.9    │
+// │ 12345.678  │
+```
+
 ##### feel free to use colors in your content strings, column widths will be calculated correctly
 ![table image](./examples/screenshots/truncation-with-colors.png)
 ```javascript

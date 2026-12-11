@@ -10,6 +10,7 @@ const debug = (msg, min) => {
 debug.WARN = 1;
 debug.INFO = 2;
 debug.DEBUG = 3;
+debug.level = () => level;
 
 debug.reset = () => {
   messages = [];

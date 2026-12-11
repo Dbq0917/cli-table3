@@ -1,12 +1,24 @@
 const debug = require('./debug');
 const utils = require('./utils');
 const tableLayout = require('./layout-manager');
+const fastTable = require('./fast-table');
 
 class Table extends Array {
   constructor(opts) {
     super();
 
     const options = utils.mergeOptions(opts);
+    if (options.maxWidth !== undefined) {
+      const maxWidth = Number(options.maxWidth);
+      if (Number.isFinite(maxWidth) && maxWidth > 0) {
+        options.maxWidth = maxWidth;
+      } else {
+        delete options.maxWidth;
+      }
+    }
+    if (Number.isFinite(options.maxWidth) && options.wordWrap === undefined) {
+      options.wordWrap = true;
+    }
     Object.defineProperty(this, 'options', {
       value: options,
       enumerable: options.debug,
@@ -47,6 +59,13 @@ class Table extends Array {
       this.options.style.head = [];
     }
 
+    if (!this.options.disableFastRender) {
+      const fastOutput = fastTable.renderDenseReport(this.options, this, Boolean(headersPresent));
+      if (fastOutput !== null) {
+        return fastOutput;
+      }
+    }
+
     let cells = tableLayout.makeTableLayout(array);
 
     cells.forEach(function (row) {
@@ -56,6 +75,19 @@ class Table extends Array {
     }, this);
 
     tableLayout.computeWidths(this.options.colWidths, cells);
+    if (Number.isFinite(this.options.maxWidth)) {
+      const widthFitted = tableLayout.fitMaxWidth(this.options.colWidths, cells, this.options);
+      if (widthFitted) {
+        cells.forEach((row) => {
+          row.forEach((cell) => {
+            if (typeof cell.relayout === 'function') {
+              cell.relayout(this.options);
+            }
+          });
+        });
+      }
+    }
+    tableLayout.computeDecimalOffsets(this.options, cells);
     tableLayout.computeHeights(this.options.rowHeights, cells);
 
     cells.forEach(function (row) {

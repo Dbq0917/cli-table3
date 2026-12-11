@@ -1,6 +1,7 @@
 const { warn, debug } = require('./debug');
 const Cell = require('./cell');
 const { ColSpanCell, RowSpanCell } = Cell;
+const utils = require('./utils');
 
 (function () {
   function next(alloc, col) {
@@ -124,10 +125,39 @@ const { ColSpanCell, RowSpanCell } = Cell;
     row.splice(x, 0, cell);
   }
 
+  function isDenseRectangularTable(table) {
+    if (!Array.isArray(table) || table.length === 0) {
+      return false;
+    }
+
+    const columnCount = maxWidth(table);
+    if (columnCount === 0) {
+      return false;
+    }
+
+    for (let y = 0; y < table.length; y++) {
+      const row = table[y];
+      if (!Array.isArray(row) || row.length !== columnCount) {
+        return false;
+      }
+
+      for (let x = 0; x < columnCount; x++) {
+        const cell = row[x];
+        if (!cell || cell.x !== x || cell.y !== y) {
+          return false;
+        }
+        if ((cell.colSpan || 1) !== 1 || (cell.rowSpan || 1) !== 1) {
+          return false;
+        }
+      }
+    }
+
+    return true;
+  }
+
   function fillInTable(table) {
     let h_max = maxHeight(table);
     let w_max = maxWidth(table);
-    debug(`Max rows: ${h_max}; Max cols: ${w_max}`);
     for (let y = 0; y < h_max; y++) {
       for (let x = 0; x < w_max; x++) {
         if (!conflictExists(table, x, y)) {
@@ -173,10 +203,183 @@ const { ColSpanCell, RowSpanCell } = Cell;
   function makeTableLayout(rows) {
     let cellRows = generateCells(rows);
     layoutTable(cellRows);
-    fillInTable(cellRows);
+    debug(`Max rows: ${cellRows.length}; Max cols: ${maxWidth(cellRows)}`);
+    if (!isDenseRectangularTable(cellRows)) {
+      fillInTable(cellRows);
+    }
     addRowSpanCells(cellRows);
     addColSpanCells(cellRows);
     return cellRows;
+  }
+
+  function effectiveHorizontalAlign(cell, options) {
+    return (cell.options && cell.options.hAlign) || (options.colAligns && options.colAligns[cell.x]);
+  }
+
+  function collectColumnStats(cells, columnCount, options) {
+    const totalTextWidth = new Array(columnCount).fill(0);
+    const maximumTextWidth = new Array(columnCount).fill(0);
+    const hasWideCharacter = new Array(columnCount).fill(false);
+    const hasDecimalAlignment = new Array(columnCount).fill(false);
+
+    cells.forEach(function (row) {
+      row.forEach(function (cell) {
+        if (!(cell instanceof Cell) || (cell.colSpan || 1) !== 1 || typeof cell.content !== 'string') {
+          return;
+        }
+        const column = cell.x;
+        if (column < 0 || column >= columnCount) return;
+
+        if (effectiveHorizontalAlign(cell, options) === 'decimal') {
+          hasDecimalAlignment[column] = true;
+        }
+
+        cell.content.split('\n').forEach(function (line) {
+          const width = utils.displayWidth(line);
+          totalTextWidth[column] += width;
+          maximumTextWidth[column] = Math.max(maximumTextWidth[column], width);
+          if (width > Array.from(line).length) {
+            hasWideCharacter[column] = true;
+          }
+        });
+      });
+    });
+
+    return {
+      totalTextWidth,
+      maximumTextWidth,
+      hasWideCharacter,
+      hasDecimalAlignment,
+    };
+  }
+
+  function allocateColumnWidths(columnCount, budget, minimumWidths, weights) {
+    const widths = minimumWidths.slice();
+    const minimumSum = widths.reduce(function (sum, width) {
+      return sum + width;
+    }, 0);
+    const remaining = budget - minimumSum;
+
+    if (remaining <= 0) {
+      return widths;
+    }
+
+    const weightSum =
+      weights.reduce(function (sum, weight) {
+        return sum + weight;
+      }, 0) || 1;
+    const exactIncrements = weights.map(function (weight) {
+      return (remaining * weight) / weightSum;
+    });
+    const increments = exactIncrements.map(Math.floor);
+    let leftover =
+      remaining -
+      increments.reduce(function (sum, increment) {
+        return sum + increment;
+      }, 0);
+
+    const fractionalOrder = exactIncrements
+      .map(function (value, column) {
+        return { column: column, fraction: value - Math.floor(value) };
+      })
+      .sort(function (left, right) {
+        return right.fraction - left.fraction;
+      });
+
+    for (let index = 0; index < leftover; index++) {
+      increments[fractionalOrder[index % fractionalOrder.length].column]++;
+    }
+
+    return widths.map(function (width, column) {
+      return width + increments[column];
+    });
+  }
+
+  function fitMaxWidth(colWidths, cells, options) {
+    const maxWidth = Number(options && options.maxWidth);
+    if (!Number.isFinite(maxWidth) || maxWidth <= 0 || !Array.isArray(colWidths) || colWidths.length === 0) {
+      return false;
+    }
+
+    let hasColumnSpan = false;
+    cells.forEach(function (row) {
+      row.forEach(function (cell) {
+        if (cell instanceof Cell && (cell.colSpan || 1) > 1) {
+          hasColumnSpan = true;
+        }
+      });
+    });
+    if (hasColumnSpan) {
+      return false;
+    }
+
+    const columnCount = colWidths.length;
+    const budget = Math.floor(maxWidth) - (columnCount + 1);
+    if (budget <= 0) {
+      return false;
+    }
+
+    const currentSum = colWidths.reduce(function (sum, width) {
+      return sum + (Number(width) || 0);
+    }, 0);
+    if (currentSum <= budget) {
+      return false;
+    }
+
+    const paddingLeft = Number(options.style && options.style['padding-left']) || 0;
+    const paddingRight = Number(options.style && options.style['padding-right']) || 0;
+    const padding = paddingLeft + paddingRight;
+    const stats = collectColumnStats(cells, columnCount, options);
+    const minimumWidths = stats.hasWideCharacter.map(function (hasWide, column) {
+      let minimum = padding + (hasWide ? 2 : 1);
+      if (stats.hasDecimalAlignment[column]) {
+        minimum = Math.max(minimum, padding + stats.maximumTextWidth[column]);
+      }
+      return minimum;
+    });
+    const weights = stats.totalTextWidth.map(function (width) {
+      return Math.max(1, width);
+    });
+    const fittedWidths = allocateColumnWidths(columnCount, budget, minimumWidths, weights);
+
+    for (let column = 0; column < columnCount; column++) {
+      colWidths[column] = fittedWidths[column];
+    }
+    colWidths.length = columnCount;
+    return true;
+  }
+
+  function computeDecimalOffsets(options, cells) {
+    const offsets = [];
+    if (!options) {
+      return offsets;
+    }
+
+    const aligns = options.colAligns || [];
+    cells.forEach(function (row) {
+      row.forEach(function (cell) {
+        if (!(cell instanceof Cell) || (cell.colSpan || 1) !== 1 || !Array.isArray(cell.lines)) {
+          return;
+        }
+
+        const align = (cell.options && cell.options.hAlign) || aligns[cell.x];
+        if (align !== 'decimal') {
+          return;
+        }
+
+        cell.lines.forEach(function (line) {
+          const plainLine = utils.stripAnsi(line);
+          const dotIndex = plainLine.indexOf('.');
+          if (dotIndex >= 0) {
+            const beforeDot = utils.displayWidth(plainLine.slice(0, dotIndex));
+            offsets[cell.x] = Math.max(offsets[cell.x] || 0, beforeDot);
+          }
+        });
+      });
+    });
+
+    options.decimalOffsets = offsets;
+    return offsets;
   }
 
   module.exports = {
@@ -187,6 +390,9 @@ const { ColSpanCell, RowSpanCell } = Cell;
     fillInTable: fillInTable,
     computeWidths: makeComputeWidths('colSpan', 'desiredWidth', 'x', 1),
     computeHeights: makeComputeWidths('rowSpan', 'desiredHeight', 'y', 1),
+    fitMaxWidth: fitMaxWidth,
+    computeDecimalOffsets: computeDecimalOffsets,
+    allocateColumnWidths: allocateColumnWidths,
   };
 })();
 

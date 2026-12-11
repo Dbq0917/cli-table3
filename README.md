@@ -20,6 +20,8 @@ unmaintained. `cli-table3` includes all the additional features from
 - Ability to set custom styles per cell (border characters/colors, padding, etc).
 - Vertical alignment (top, bottom, center).
 - [Word wrapping options](./basic-usage.md#set-wordwrap-to-true-to-wrap-text-on-word-boundaries).
+- Display-width aware CJK wrapping and lossless hard wrapping with `wrapOnWordBoundary: false`.
+- Terminal-width fitting with `maxWidth` and decimal-point alignment with `colAligns: ['decimal']`.
 - More robust truncation of cell text that contains ansi color characters.
 - Better handling of text color that spans multiple lines.
 - API compatible with the original cli-table.
@@ -34,7 +36,7 @@ unmaintained. `cli-table3` includes all the additional features from
   [ansis](https://github.com/webdiscus/ansis).
 - Column width customization
 - Text truncation based on predefined widths
-- Text alignment (left, right, center)
+- Text alignment (left, right, center, decimal)
 - Padding (left, right)
 - Easy-to-use API
 

@@ -16,7 +16,7 @@ declare namespace CliTable3 {
         "right-mid" |
         "middle";
 
-    type HorizontalAlignment = "left" | "center" | "right";
+    type HorizontalAlignment = "left" | "center" | "right" | "decimal";
     type VerticalAlignment = "top" | "center" | "bottom";
 
     interface TableOptions {
@@ -28,6 +28,7 @@ declare namespace CliTable3 {
         head: Cell[];
         wordWrap: boolean;
         wrapOnWordBoundary: boolean;
+        maxWidth?: number;
     }
 
     interface TableInstanceOptions extends TableOptions {
